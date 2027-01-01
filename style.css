@@ -115,3 +115,4 @@ header button{background:#fff2;border-color:#fff6;color:#fff;flex:none}header [a
 #v-cond .warn{background:#c8321b;color:#fff;padding:12px 14px;border-radius:9px;font-weight:600}.asof{color:var(--soft);font-size:15px}
 .gauge{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--line)}.gauge p{margin:2px 0!important}.gauge .size{font-weight:600}
 .gauge svg{width:120px;flex:none}.gauge polyline{fill:none;stroke:light-dark(#1b7f8f,#6cc3d2);stroke-width:2;stroke-linejoin:round}
+.odd{color:var(--red)}

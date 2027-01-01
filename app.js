@@ -413,23 +413,25 @@ $('p-ok').onclick = () => { const c = picker.getCenter().wrap(); endPick({ lat: 
 $('p-cancel').onclick = () => endPick(null);
 $('d-pick').addEventListener('cancel', e => { e.preventDefault(); endPick(null); });
 
-/* ---------- depths off Bamfield (NOAA models, see README) ---------- */
+/* ---------- depths: Tofino, Barkley Sound, Alberni Inlet, offshore (NOAA models, see README) ---------- */
 const HARBOUR = [48.82862, -125.13495], NM = 1852;
 let depth = null, depthLayer = null, ringLayer = null, depthJob = null;
-async function loadDepth() {
-  const [cj, gz] = await Promise.all(['depth/contours.json', 'depth/grid.bin'].map(u => fetch(u).then(r => { if (!r.ok) throw Error('depths did not download'); return r; })));
+// Two sheets that meet edge to edge. "fine" (about 30 m) comes first, then "wide" (about 90 m).
+const loadDepth = () => Promise.all(['fine', 'wide'].map(async name => {
+  const [cj, gz] = await Promise.all(['json', 'bin'].map(x => fetch(`depth/${name}.${x}`).then(r => { if (!r.ok) throw Error('depths did not download'); return r; })));
   const { grid, feet } = await cj.json();
   const raw = new Uint8Array(await new Response(gz.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
-  const k = grid.rows * grid.cols, v = new Int16Array(k); // 0 = land or no data, otherwise decimetres + 1
+  const k = grid.rows * grid.cols, v = new Int16Array(k); // 0 = land or no data, otherwise decimetres + 1, negative where the sources disagree
   for (let r = 0, i = 0; r < grid.rows; r++) for (let c = 0, s = 0; c < grid.cols; c++, i++) v[i] = s = (s + (raw[i] | raw[i + k] << 8)) << 16 >> 16;
   return { ...grid, v, feet };
-}
+}));
 function depthAt(lat, lng) {
-  if (!depth) return null;
-  const r = Math.round((depth.north - lat) / (depth.north - depth.south) * (depth.rows - 1)), c = Math.round((lng - depth.west) / (depth.east - depth.west) * (depth.cols - 1));
-  if (r < 0 || c < 0 || r >= depth.rows || c >= depth.cols) return null;
-  const d = depth.v[r * depth.cols + c];
-  return d ? (d - 1) / 10 : null;
+  for (const g of depth || []) {
+    const r = Math.round((g.north - lat) / (g.north - g.south) * (g.rows - 1)), c = Math.round((lng - g.west) / (g.east - g.west) * (g.cols - 1));
+    const d = r < 0 || c < 0 || r >= g.rows || c >= g.cols ? 0 : g.v[r * g.cols + c];
+    if (d) return { m: (Math.abs(d) - 1) / 10, odd: d < 0 };
+  }
+  return null;
 }
 const SHADE = [[0, 232, 246, 240], [60, 190, 228, 226], [150, 132, 200, 213], [250, 82, 160, 192], [400, 46, 112, 160], [700, 27, 70, 120], [1300, 15, 38, 78]];
 function shade(ft) {
@@ -437,8 +439,7 @@ function shade(ft) {
   const a = SHADE[i - 1], b = SHADE[i], k = Math.min(1, (ft - a[0]) / (b[0] - a[0]));
   return [1, 2, 3].map(j => a[j] + (b[j] - a[j]) * k);
 }
-function buildDepth() {
-  const { rows, cols, v, north, south, west, east, feet } = depth;
+function depthImage({ rows, cols, v, north, south, west, east }) {
   const pal = Array.from({ length: 1400 }, (_, f) => shade(f));
   const cv = document.createElement('canvas'); cv.width = cols; cv.height = rows;
   const g = cv.getContext('2d'), im = g.createImageData(cols, rows);
@@ -446,16 +447,19 @@ function buildDepth() {
   for (let y = 0, o = 0; y < rows; y++) {
     // The map is Mercator and the grid is evenly spaced in latitude.
     const lat = Math.atan(Math.sinh(top + (bot - top) * y / (rows - 1))) * 180 / Math.PI, r = Math.round((north - lat) / (north - south) * (rows - 1)) * cols;
-    for (let x = 0; x < cols; x++, o += 4) { const d = v[r + x]; if (d) { const p = pal[Math.min(1399, Math.round((d - 1) * .328084))]; im.data[o] = p[0]; im.data[o + 1] = p[1]; im.data[o + 2] = p[2]; im.data[o + 3] = 255; } }
+    for (let x = 0; x < cols; x++, o += 4) { const d = Math.abs(v[r + x]); if (d) { const p = pal[Math.min(1399, Math.round((d - 1) * .328084))]; im.data[o] = p[0]; im.data[o + 1] = p[1]; im.data[o + 2] = p[2]; im.data[o + 3] = 255; } }
   }
   g.putImageData(im, 0, 0);
+  return L.imageOverlay(cv.toDataURL(), [[south, west], [north, east]], { opacity: .8, interactive: false, attribution: 'Depths: NOAA NCEI, not for navigation' });
+}
+function buildDepth() {
   const fine = L.layerGroup(), main = L.layerGroup(), labels = L.layerGroup(), renderer = L.canvas({ padding: .3 });
-  for (const [f, lines] of Object.entries(feet)) {
-    const big = f % 100 === 0, ll = lines.map(a => { const p = []; for (let i = 0, x = 0, y = 0; i < a.length; i += 2) p.push([(y += a[i + 1]) / 1e4, (x += a[i]) / 1e4]); return p; });
+  for (const { feet } of depth) for (const [f, lines] of Object.entries(feet)) {
+    const big = f % 100 === 0, ll = lines.map(a => { const p = []; for (let i = 0, x = 0, y = 0; i < a.length; i += 2) p.push([(y += a[i + 1]) / 1e5, (x += a[i]) / 1e5]); return p; });
     L.polyline(ll, { renderer, interactive: false, color: '#0a2f45', weight: big ? 1.5 : .7, opacity: big ? .85 : .55, smoothFactor: .5 }).addTo(big ? main : fine);
     for (const p of ll) if (p.length > (big ? 30 : 90)) L.marker(p[p.length >> 1], { interactive: false, keyboard: false, icon: L.divIcon({ className: 'dlabel' + (big ? '' : ' minor'), html: f, iconSize: [34, 16] }) }).addTo(labels);
   }
-  const box = L.layerGroup([L.imageOverlay(cv.toDataURL(), [[south, west], [north, east]], { opacity: .8, interactive: false, attribution: 'Depths: NOAA NCEI, not for navigation' }), main]);
+  const box = L.layerGroup([...depth.map(depthImage), main]);
   const zoom = () => {
     if (!map.hasLayer(box)) return;
     const z = map.getZoom();
@@ -484,10 +488,10 @@ function showRings() {
 }
 $('depthon').onchange = showDepth; $('ringon').onchange = showRings;
 function tapInfo(e) {
-  const p = e.latlng.wrap(), m = depthAt(p.lat, p.lng), far = map.distance(p, HARBOUR) / NM;
+  const p = e.latlng.wrap(), at = depthAt(p.lat, p.lng), m = at?.m, far = map.distance(p, HARBOUR) / NM;
   const r = Math.PI / 180, dl = (p.lng - HARBOUR[1]) * r, y = Math.sin(dl) * Math.cos(p.lat * r), x = Math.cos(HARBOUR[0] * r) * Math.sin(p.lat * r) - Math.sin(HARBOUR[0] * r) * Math.cos(p.lat * r) * Math.cos(dl);
   const d = document.createElement('div');
-  d.innerHTML = `${m == null ? '' : `<b>About ${Math.round(m * 3.28084)} ft</b><br>${Math.round(m * 0.546807)} fathoms, ${Math.round(m)} m<br>`}${far < 60 ? `${far.toFixed(1)} nm from Bamfield, ${Math.round((Math.atan2(y, x) / r + 360) % 360)}° true<br>` : ''}${esc(posStr(p))}<br><button type="button">Save spot here</button>`;
+  d.innerHTML = `${m == null ? '' : `<b>About ${Math.round(m * 3.28084)} ft</b><br>${Math.round(m * 0.546807)} fathoms, ${Math.round(m)} m<br>${at.odd ? '<b class="odd">Not sure: two depth sources disagree here</b><br>' : ''}`}${far < 60 ? `${far.toFixed(1)} nm from Bamfield, ${Math.round((Math.atan2(y, x) / r + 360) % 360)}° true<br>` : ''}${esc(posStr(p))}<br><button type="button">Save spot here</button>`;
   d.querySelector('button').onclick = () => { map.closePopup(); openSpot(null, { lat: p.lat, lng: p.lng }); };
   L.popup().setLatLng(e.latlng).setContent(d).openOn(map);
 }

@@ -8,7 +8,7 @@ Plain HTML, CSS and JavaScript with no build step. Serve the folder over https (
 
 **When you change any file, raise `VERSION` in `sw.js`**, or phones will keep the old copy.
 
-Depths (`depth/`) are built from two NOAA NCEI models: British Columbia 3 arc-second (2013) and, inside Barkley Sound, Barkley Sound 1 arc-second (2016). They are blended onto one 3 arc-second grid. Parts are interpolated between soundings, so they are approximate and **not for navigation**.
+Depths (`depth/`) come from three NOAA NCEI models: Port Alberni 1/3 arc-second (2016), Barkley Sound 1 arc-second (2016) and British Columbia 3 arc-second (2013). `fine` covers Barkley Sound and Alberni Inlet on a 1 arc-second grid; `wide` covers Tofino and offshore on a 3 arc-second grid. Much of this is interpolated between soundings, so it is approximate and **not for navigation**. In `fine`, places where two models differ by more than 15 m and 20 percent are stored as negative numbers and the app says so.
 
 Tides: Canadian Hydrographic Service. Marine forecast and river gauges: Environment and Climate Change Canada.
 
