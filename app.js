@@ -36,8 +36,8 @@ const del = (s, id) => tx(s, 'readwrite', t => t.objectStore(s).delete(id));
 let catches = [], spots = [], guide = null;
 async function load() {
   let g;
-  [catches, spots, g] = await Promise.all([all('catches'), all('spots'), all('guide')]);
-  guide = g[0]?.data || null;
+  [catches, spots, g] = await Promise.all([all('catches'), all('spots'), tx('guide', 'readonly', t => t.objectStore('guide').get('guide'))]);
+  guide = g?.data || null;
   catches.sort((a, b) => b.when - a.when);
   spots.sort((a, b) => a.name.localeCompare(b.name));
   renderList(); renderRivers(); renderCond(); renderMap(); renderBackup(); header();
@@ -349,8 +349,9 @@ function openMap() {
     tiles.on('tileerror', () => { $('mapnote').textContent = 'Map images are not loading, probably no signal. Your saved places still show.'; $('mapnote').hidden = false; });
     tiles.on('tileload', () => { $('mapnote').hidden = true; });
     m.on('moveend', () => prefs.set('view', { c: m.getCenter(), z: m.getZoom() }));
+    m.on('moveend', showNames);
     m.on('click', tapInfo);
-    renderMap(); showDepth(); showRings();
+    renderMap(); showDepth(); showRings(); showNames();
   }
   map.invalidateSize();
 }
@@ -416,20 +417,30 @@ $('d-pick').addEventListener('cancel', e => { e.preventDefault(); endPick(null);
 /* ---------- depths: Tofino, Barkley Sound, Alberni Inlet, offshore (NOAA models, see README) ---------- */
 const HARBOUR = [48.82862, -125.13495], NM = 1852;
 let depth = null, depthLayer = null, ringLayer = null, depthJob = null;
-// Two sheets that meet edge to edge. "fine" (about 30 m) comes first, then "wide" (about 90 m).
-const loadDepth = () => Promise.all(['fine', 'wide'].map(async name => {
-  const [cj, gz] = await Promise.all(['json', 'bin'].map(x => fetch(`depth/${name}.${x}`).then(r => { if (!r.ok) throw Error('depths did not download'); return r; })));
-  const { grid, feet } = await cj.json();
-  const raw = new Uint8Array(await new Response(gz.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
-  const k = grid.rows * grid.cols, v = new Int16Array(k); // 0 = land or no data, otherwise decimetres + 1, negative where the sources disagree
+let pack = null, depthZoom = null;
+// Sheets meet edge to edge, sharpest first. A private depth file loaded in Backup replaces the two public ones.
+async function loadDepth() {
+  pack = (await tx('guide', 'readonly', t => t.objectStore('guide').get('depths')))?.data || null;
+  renderPack();
+  if (pack) return Promise.all(pack.sheets.map(s => readSheet(s.grid, s.feet, s.data.stream())));
+  return Promise.all(['fine', 'wide'].map(async name => {
+    const [cj, gz] = await Promise.all(['json', 'bin'].map(x => fetch(`depth/${name}.${x}`).then(r => { if (!r.ok) throw Error('depths did not download'); return r; })));
+    const { grid, feet } = await cj.json();
+    return readSheet(grid, feet, gz.body);
+  }));
+}
+async function readSheet(grid, feet, stream) {
+  const raw = new Uint8Array(await new Response(stream.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+  const k = grid.rows * grid.cols, v = new Int16Array(k); // 0 = land or no data, otherwise decimetres + 1; +16384 = official survey data; negative = the sources disagree
+  if (raw.length !== k * 2) throw Error('the depth file is damaged');
   for (let r = 0, i = 0; r < grid.rows; r++) for (let c = 0, s = 0; c < grid.cols; c++, i++) v[i] = s = (s + (raw[i] | raw[i + k] << 8)) << 16 >> 16;
   return { ...grid, v, feet };
-}));
+}
 function depthAt(lat, lng) {
   for (const g of depth || []) {
     const r = Math.round((g.north - lat) / (g.north - g.south) * (g.rows - 1)), c = Math.round((lng - g.west) / (g.east - g.west) * (g.cols - 1));
     const d = r < 0 || c < 0 || r >= g.rows || c >= g.cols ? 0 : g.v[r * g.cols + c];
-    if (d) return { m: (Math.abs(d) - 1) / 10, odd: d < 0 };
+    if (d) return { m: ((Math.abs(d) & 16383) - 1) / 10, odd: d < 0, sure: Math.abs(d) > 16383 };
   }
   return null;
 }
@@ -447,35 +458,37 @@ function depthImage({ rows, cols, v, north, south, west, east }) {
   for (let y = 0, o = 0; y < rows; y++) {
     // The map is Mercator and the grid is evenly spaced in latitude.
     const lat = Math.atan(Math.sinh(top + (bot - top) * y / (rows - 1))) * 180 / Math.PI, r = Math.round((north - lat) / (north - south) * (rows - 1)) * cols;
-    for (let x = 0; x < cols; x++, o += 4) { const d = Math.abs(v[r + x]); if (d) { const p = pal[Math.min(1399, Math.round((d - 1) * .328084))]; im.data[o] = p[0]; im.data[o + 1] = p[1]; im.data[o + 2] = p[2]; im.data[o + 3] = 255; } }
+    for (let x = 0; x < cols; x++, o += 4) { const d = Math.abs(v[r + x]) & 16383; if (d) { const p = pal[Math.min(1399, Math.round((d - 1) * .328084))]; im.data[o] = p[0]; im.data[o + 1] = p[1]; im.data[o + 2] = p[2]; im.data[o + 3] = 255; } }
   }
   g.putImageData(im, 0, 0);
-  return L.imageOverlay(cv.toDataURL(), [[south, west], [north, east]], { opacity: .8, interactive: false, attribution: 'Depths: NOAA NCEI, not for navigation' });
+  return L.imageOverlay(cv.toDataURL(), [[south, west], [north, east]], { opacity: .8, interactive: false, attribution: `Depths: ${pack ? 'CHS, ' : ''}NOAA NCEI, not for navigation` });
 }
 function buildDepth() {
-  const fine = L.layerGroup(), main = L.layerGroup(), labels = L.layerGroup(), renderer = L.canvas({ padding: .3 });
+  const extra = L.layerGroup(), fine = L.layerGroup(), main = L.layerGroup(), renderer = L.canvas({ padding: .3 });
+  depthLines = [];
   for (const { feet } of depth) for (const [f, lines] of Object.entries(feet)) {
-    const big = f % 100 === 0, ll = lines.map(a => { const p = []; for (let i = 0, x = 0, y = 0; i < a.length; i += 2) p.push([(y += a[i + 1]) / 1e5, (x += a[i]) / 1e5]); return p; });
-    L.polyline(ll, { renderer, interactive: false, color: '#0a2f45', weight: big ? 1.5 : .7, opacity: big ? .85 : .55, smoothFactor: .5 }).addTo(big ? main : fine);
-    for (const p of ll) if (p.length > (big ? 30 : 90)) L.marker(p[p.length >> 1], { interactive: false, keyboard: false, icon: L.divIcon({ className: 'dlabel' + (big ? '' : ' minor'), html: f, iconSize: [34, 16] }) }).addTo(labels);
+    const big = f % 100 === 0, close = f % 25 !== 0, ll = lines.map(a => { const p = []; for (let i = 0, x = 0, y = 0; i < a.length; i += 2) p.push([(y += a[i + 1]) / 1e5, (x += a[i]) / 1e5]); return p; });
+    L.polyline(ll, { renderer, interactive: false, color: '#0a2f45', weight: big ? 1.5 : .7, opacity: big ? .85 : .55, smoothFactor: .5 }).addTo(big ? main : close ? extra : fine);
+    for (const p of ll) depthLines.push({ f, p, box: L.latLngBounds(p), zoom: big ? 10 : close ? 14 : 12 });
   }
   const box = L.layerGroup([...depth.map(depthImage), main]);
   const zoom = () => {
     if (!map.hasLayer(box)) return;
     const z = map.getZoom();
+    z >= 13 ? box.addLayer(extra) : box.removeLayer(extra);
     z >= 11 ? box.addLayer(fine) : box.removeLayer(fine);
-    z >= 10 ? box.addLayer(labels) : box.removeLayer(labels);
-    $('map').classList.toggle('nominor', z < 12);
   };
-  map.on('zoomend', zoom); box.on('add', zoom);
+  if (depthZoom) map.off('zoomend', depthZoom);
+  map.on('zoomend', depthZoom = zoom); box.on('add', zoom);
   return box;
 }
 async function showDepth() {
-  if (!$('depthon').checked) { depthLayer?.remove(); return; }
+  if (!$('depthon').checked) { depthLayer?.remove(); showNames(); return; }
   try {
     depthJob ||= loadDepth(); depth = await depthJob;
     depthLayer ||= buildDepth();
     if ($('depthon').checked) depthLayer.addTo(map);
+    showNames();
   } catch (e) { depthJob = null; failed('Depths not shown')(e); }
 }
 function showRings() {
@@ -486,12 +499,74 @@ function showRings() {
   }));
   $('ringon').checked ? ringLayer.addTo(map) : ringLayer.remove();
 }
+const place = () => pack?.places[0];
+function renderPack() {
+  const p = place();
+  $('goplace').hidden = !p; if (p) { $('goplace').textContent = p.short; $('goplace').title = p.name; }
+  $('depthnote').innerHTML = pack ? pack.notice.map(x => `<p>${esc(x)}</p>`).join('') : '';
+  $('packinfo').textContent = pack ? 'Your private depth file is loaded.' : 'No private depth file loaded, so the map uses the public, less accurate depths.';
+}
+$('goplace').onclick = () => { const p = place(); map.closePopup(); map.setView([p.lat, p.lng], p.zoom); };
+function cleanPack(d) {
+  if (d?.app !== 'catchlog-depths' || d.version !== 1 || !Array.isArray(d.sheets) || !d.sheets.length || d.sheets.length > 6) return null;
+  const sheets = d.sheets.map(s => {
+    const g = s.grid, whole = x => Number.isInteger(x) && x > 1 && x < 6000;
+    if (!whole(g?.rows) || !whole(g.cols) || g.rows * g.cols > 9e6 || !(g.north > g.south) || !(g.east > g.west) || !cleanPos({ lat: g.north, lng: g.west }) || !cleanPos({ lat: g.south, lng: g.east })) throw Error('the depth file is damaged');
+    const feet = {};
+    for (const [f, lines] of Object.entries(s.feet)) if (+f > 0) feet[+f] = lines.filter(l => Array.isArray(l) && l.length > 3 && l.every(Number.isInteger));
+    return { grid: { rows: g.rows, cols: g.cols, north: g.north, south: g.south, west: g.west, east: g.east }, feet, data: new Blob([Uint8Array.from(atob(s.data), x => x.charCodeAt(0))]) };
+  });
+  const fixes = (d.names || []).filter(x => Array.isArray(x) && str(x[0]) && cleanPos({ lat: x[1], lng: x[2] }) && /^[twirpb]$/.test(x[3])).map(x => [str(x[0], 60), x[1], x[2], x[3], 10]);
+  return { sheets, names: fixes, notice: (d.notice || []).map(x => str(x)), places: (d.places || []).filter(cleanPos).map(p => ({ name: str(p.name, 60), short: str(p.short, 12), lat: p.lat, lng: p.lng, zoom: 14 })) };
+}
+async function usePack(p) {
+  await put('guide', { id: 'depths', data: p });
+  depthLayer?.remove(); depthLayer = depth = depthJob = null;
+  if (map) await showDepth(); else { pack = p; renderPack(); }
+}
+
+/* ---------- place names (BC Geographic Names) ---------- */
+let names = null, nameLayer = null, depthLines = [];
+const NAMEZOOM = { t: 9, g: 10, w: 10, i: 11, r: 12, p: 13, b: 13 };
+async function showNames() {
+  if (!map) return;
+  nameLayer ||= L.layerGroup().addTo(map);
+  if ($('nameon').checked) try { names ||= await fetch('depth/names.json').then(r => r.json()); } catch (e) { console.warn(e); }
+  nameLayer.clearLayers();
+  const z = map.getZoom(), view = map.getBounds().pad(.15), used = [];
+  // Most important first; a name that would cover another waits until you zoom in.
+  const fixed = pack?.names || [], list = $('nameon').checked ? [...fixed, ...(names || []).filter(x => !fixed.some(y => y[0] === x[0]))] : [];
+  for (const [raw, lat, lng, kind, scale, rough] of list) {
+    const name = rough ? raw + ' ?' : raw;
+    if (kind === 'g' && z > 11 || z < NAMEZOOM[kind] - (scale >= 100 && kind !== 't' ? 1 : 0) || !view.contains([lat, lng])) continue;
+    const p = map.latLngToContainerPoint([lat, lng]), w = name.length * 6.6 + 10, dot = kind === 'r', x = p.x - (dot ? 0 : w / 2), y = p.y - 9;
+    if (z < 16 && used.some(u => x < u[0] + u[2] && u[0] < x + w && y < u[1] + 17 && u[1] < y + 17)) continue;
+    used.push([x, y, w]);
+    L.marker([lat, lng], { interactive: false, keyboard: false, icon: L.divIcon({ className: 'name n-' + kind + (rough ? ' rough' : ''), html: `<span>${esc(name)}</span>`, iconSize: [0, 0] }) }).addTo(nameLayer);
+  }
+  if (!$('depthon').checked || !depthLayer) return;
+  // Depth numbers sit on the contours in view, wherever there is room.
+  const size = map.getSize(), marks = [];
+  for (const big of [true, false]) for (const l of depthLines) {
+    if ((l.f % 100 === 0) !== big || z < l.zoom || !view.intersects(l.box)) continue;
+    for (let i = l.p.length > 8 ? 4 : 1; i < l.p.length && marks.length < 90; i++) {
+      if (!view.contains(l.p[i])) continue;
+      const p = map.latLngToContainerPoint(l.p[i]), x = p.x - 15, y = p.y - 8;
+      if (p.x < 0 || p.y < 0 || p.x > size.x || p.y > size.y || marks.some(m => Math.hypot(m[0] - p.x, m[1] - p.y) < (m[2] === l.f ? 130 : 42)) || used.some(u => x < u[0] + u[2] && u[0] < x + 30 && y < u[1] + 17 && u[1] < y + 16)) continue;
+      marks.push([p.x, p.y, l.f]);
+      L.marker(l.p[i], { interactive: false, keyboard: false, icon: L.divIcon({ className: 'dlabel', html: l.f, iconSize: [34, 16] }) }).addTo(nameLayer);
+    }
+  }
+}
+$('nameon').onchange = showNames;
 $('depthon').onchange = showDepth; $('ringon').onchange = showRings;
 function tapInfo(e) {
   const p = e.latlng.wrap(), at = depthAt(p.lat, p.lng), m = at?.m, far = map.distance(p, HARBOUR) / NM;
   const r = Math.PI / 180, dl = (p.lng - HARBOUR[1]) * r, y = Math.sin(dl) * Math.cos(p.lat * r), x = Math.cos(HARBOUR[0] * r) * Math.sin(p.lat * r) - Math.sin(HARBOUR[0] * r) * Math.cos(p.lat * r) * Math.cos(dl);
   const d = document.createElement('div');
-  d.innerHTML = `${m == null ? '' : `<b>About ${Math.round(m * 3.28084)} ft</b><br>${Math.round(m * 0.546807)} fathoms, ${Math.round(m)} m<br>${at.odd ? '<b class="odd">Not sure: two depth sources disagree here</b><br>' : ''}`}${far < 60 ? `${far.toFixed(1)} nm from Bamfield, ${Math.round((Math.atan2(y, x) / r + 360) % 360)}° true<br>` : ''}${esc(posStr(p))}<br><button type="button">Save spot here</button>`;
+  const q = place(), home = q ? map.distance(p, [q.lat, q.lng]) / NM : 99;
+  const from = !pack || at?.odd ? '' : at?.sure ? 'Official Canadian data, at low tide<br>' : 'Estimate: no official data here<br>';
+  d.innerHTML = `${m == null ? '' : `<b>${m === 0 ? 'Dries or barely covered at low tide' : `About ${Math.round(m * 3.28084)} ft`}</b><br>${m === 0 ? '' : `${Math.round(m * 0.546807)} fathoms, ${Math.round(m)} m<br>`}${from}${at.odd ? '<b class="odd">Not sure: two depth sources disagree here</b><br>' : ''}`}${far < 60 ? `${far.toFixed(1)} nm from Bamfield, ${Math.round((Math.atan2(y, x) / r + 360) % 360)}° true<br>` : ''}${home < 30 ? `${home.toFixed(1)} nm from ${esc(q.name)}<br>` : ''}${esc(posStr(p))}<br><button type="button">Save spot here</button>`;
   d.querySelector('button').onclick = () => { map.closePopup(); openSpot(null, { lat: p.lat, lng: p.lng }); };
   L.popup().setLatLng(e.latlng).setContent(d).openOn(map);
 }
@@ -769,6 +844,10 @@ $('restore').onchange = async e => {
   if (!file) return;
   try {
     let d; try { d = JSON.parse(await file.text()); } catch {}
+    if (d?.app === 'catchlog-depths') {
+      const p = cleanPack(d); if (!p) throw Error('the depth file is damaged');
+      await usePack(p); toast('Loaded your private depth file. Open the Map to see it.'); return;
+    }
     if (d?.app === 'catchlog-guide') d = { app: 'catchlog', version: d.version, guide: d, catches: [], spots: d.spots || [] };
     const g = cleanGuide(d?.guide), useGuide = g && !(guide && guide.asOf > g.asOf);
     if (d?.app !== 'catchlog' || d.version !== 1 || !Array.isArray(d.catches) || !Array.isArray(d.spots)) throw Error('this is not a Catch Log backup');
@@ -792,5 +871,6 @@ async function keepStorage() {
 show('log');
 load().then(() => { if (prefs.get('draft')) openCatch(); }).catch(e => { $('list').innerHTML = '<div class="empty"><h2>Storage is not available</h2><p>This browser will not let the app save. Private browsing can cause this.</p></div>'; console.error(e); });
 keepStorage();
+tx('guide', 'readonly', t => t.objectStore('guide').get('depths')).then(r => { pack ||= r?.data || null; renderPack(); }).catch(console.error);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(console.error);
 }

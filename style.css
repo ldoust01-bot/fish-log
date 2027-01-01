@@ -100,12 +100,11 @@ table{border-collapse:collapse;width:100%}td,th{text-align:left;vertical-align:t
 .hint{color:var(--soft);font-size:14px;margin:6px 0 4px}
 .dot.hollow{background:#fff;border:3px solid #0b4f5c}
 .dlabel{font:600 11px/16px system-ui,sans-serif;color:#0a2f45;text-align:center;text-shadow:0 0 3px #fff,0 0 3px #fff,0 0 3px #fff}
-.nominor .minor{display:none}
 .rlabel{font:700 13px/18px system-ui,sans-serif;color:#b3200c;text-align:center;text-shadow:0 0 3px #fff,0 0 3px #fff,0 0 3px #fff}
 #k-preview{list-style:none;margin:0;padding:0;max-height:180px;overflow-y:auto;font-size:15px}
 .small .check{grid-template-columns:auto 1fr;gap:10px}
 #mapkey{max-height:calc(100% - 100px);overflow-y:auto}
-.maptools button{padding-inline:12px}
+.maptools button{padding-inline:8px}
 header button{background:#fff2;border-color:#fff6;color:#fff;flex:none}header [aria-current]{background:#fff;color:#0b4f5c}
 .grow{flex:1}#v-cond .row{align-items:end}
 .tide{width:100%;display:block;margin:10px 0}.tide polygon{fill:light-dark(#7cc3cf,#1f6f80)}.tide line{stroke:var(--red);stroke-width:1.5}.tide circle{fill:var(--red)}.tide text{fill:var(--soft);font-size:12px}
@@ -116,3 +115,13 @@ header button{background:#fff2;border-color:#fff6;color:#fff;flex:none}header [a
 .gauge{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--line)}.gauge p{margin:2px 0!important}.gauge .size{font-weight:600}
 .gauge svg{width:120px;flex:none}.gauge polyline{fill:none;stroke:light-dark(#1b7f8f,#6cc3d2);stroke-width:2;stroke-linejoin:round}
 .odd{color:var(--red)}
+.maptools{flex-wrap:wrap;gap:6px}
+#depthnote p{font-size:13px;color:var(--soft)}
+#mapkey[open]{max-height:70%;overflow:auto}
+.name span{position:absolute;transform:translate(-50%,-50%);white-space:nowrap;font:600 12px/15px system-ui,sans-serif;padding:0 4px;border-radius:4px;color:#3a2c12;background:#fffdf2e0}
+.n-w span{color:#0b4f5c;background:none;font-style:italic;font-size:13px;text-shadow:0 0 3px #fff,0 0 3px #fff,0 0 3px #fff,0 0 3px #fff}
+.n-t span{font-size:14px;font-weight:700}
+.n-p span,.n-b span{font-weight:500;font-size:11px;background:#fffdf2b0}
+.n-r span{transform:translate(7px,-50%);color:#8a1f0d}.n-r::before{content:"";position:absolute;left:-4px;top:-4px;width:8px;height:8px;border-radius:50%;background:#8a1f0d;border:1px solid #fff;box-sizing:border-box}
+.rough::before{background:#fff!important;border:2px solid #8a1f0d!important}.rough span{font-weight:500}
+.rk{display:inline-block;width:9px;height:9px;border-radius:50%;background:#8a1f0d;margin:0 10px 0 7px;box-sizing:border-box}.rk.q{background:#fff;border:2px solid #8a1f0d}

@@ -40,12 +40,16 @@
     <p id="mapnote" role="status" hidden></p>
     <details id="mapkey"><summary>Layers and key</summary>
       <label class="check"><input type="checkbox" id="depthon" checked>Depths, Tofino to Port Alberni</label>
+      <label class="check"><input type="checkbox" id="nameon" checked>Place names</label>
       <label class="check"><input type="checkbox" id="ringon" checked>Miles from Bamfield</label>
       <label class="check"><input type="checkbox" id="guideon" checked>Guide pins</label>
       <p><i class="pin fish"></i>Guide spot or access</p><p><i class="pin limit">L</i>Fishing limit</p><p><i class="pin closed">×</i>Do not fish here</p><p><i class="pin info">i</i>Landmark</p><p><i class="pin park">P</i>Parking (zoom in)</p><p><i class="dot" style="background:#0b4f5c"></i>Your saved spot</p><p><i class="dot" style="background:#e5482d"></i>Your catch</p>
       <p><i class="dot hollow"></i>Your spot, not confirmed</p>
+      <p><i class="rk"></i>Named rock or reef</p><p><i class="rk q"></i>With a ?, its position is rough and can be half a mile off or more</p>
+      <div id="depthnote"></div>
     </details>
     <div class="maptools">
+      <button id="goplace" type="button" hidden></button>
       <button id="locate" type="button">Find me</button>
       <button id="addspot" type="button">Add spot</button>
       <button id="addcoords" type="button">Coordinates</button>
@@ -68,8 +72,9 @@
     <button id="mkbk" class="primary" type="button">Create backup</button>
     <button id="savebk" class="primary" type="button" hidden>Save backup file</button>
     <h2>Restore from a backup</h2>
-    <p>Adds the file's catches and spots to what is already here. If the same entry is in both, the most recently edited one is kept. River guide files load here too.</p>
+    <p>Adds the file's catches and spots to what is already here. If the same entry is in both, the most recently edited one is kept. River guide and depth files load here too.</p>
     <label class="btn">Choose file<input id="restore" type="file" accept=".json,application/json"></label>
+    <p id="packinfo" class="fact"></p>
     <h2>Privacy</h2>
     <p>The backup file includes your exact spots, photos and river guide, so treat it as private. When you open the map, OpenStreetMap's servers send the images for the area you are viewing, so they can see which area that is. Your saved catches and spots are not sent.</p>
     <p id="persist" class="fact"></p>
