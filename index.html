@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Catch Log</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b4f5c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Catch Log">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="stylesheet" href="vendor/leaflet.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div><h1 id="title">Catches</h1>
+  <p id="sub"></p></div>
+  <button data-v="backup" type="button">Backup</button>
+</header>
+
+<main>
+  <section id="v-log">
+    <div class="filters" id="filters">
+      <input id="q" type="search" placeholder="Search species, lure, spot, notes" aria-label="Search catches">
+      <select id="fw" aria-label="Water type"><option value="">All water</option><option value="fresh">Freshwater</option><option value="salt">Saltwater</option></select>
+    </div>
+    <div class="row" id="importrow"><label class="btn" id="photoslabel"><span id="photostext">Add from photos</span><input id="photos" type="file" accept="image/*" multiple></label></div>
+    <p class="hint" id="photohint">Reads the date and GPS saved in each photo. On iPhone, tap Options in the photo picker and keep Location on.</p>
+    <div id="list"></div>
+  </section>
+
+  <section id="v-rivers" hidden>
+    <div id="rivers"></div>
+  </section>
+
+  <section id="v-map" hidden>
+    <div id="map"></div>
+    <p id="mapnote" role="status" hidden></p>
+    <details id="mapkey"><summary>Layers and key</summary>
+      <label class="check"><input type="checkbox" id="depthon" checked>Depths off Bamfield</label>
+      <label class="check"><input type="checkbox" id="ringon" checked>Miles from Bamfield</label>
+      <label class="check"><input type="checkbox" id="guideon" checked>Guide pins</label>
+      <p><i class="pin fish"></i>Guide spot or access</p><p><i class="pin limit">L</i>Fishing limit</p><p><i class="pin closed">×</i>Do not fish here</p><p><i class="pin info">i</i>Landmark</p><p><i class="pin park">P</i>Parking (zoom in)</p><p><i class="dot" style="background:#0b4f5c"></i>Your saved spot</p><p><i class="dot" style="background:#e5482d"></i>Your catch</p>
+      <p><i class="dot hollow"></i>Your spot, not confirmed</p>
+    </details>
+    <div class="maptools">
+      <button id="locate" type="button">Find me</button>
+      <button id="addspot" type="button">Add spot</button>
+      <button id="addcoords" type="button">Coordinates</button>
+    </div>
+  </section>
+
+  <section id="v-cond" hidden>
+    <div class="row"><label class="grow">Tide station<select id="tidest">
+      <option value="5cebf1e23d0f4a073c4bc062">Bamfield</option><option value="5cebf1e23d0f4a073c4bc071">Effingham Bay</option><option value="5cebf1e23d0f4a073c4bc073">Stopper Islands</option><option value="5cebf1e23d0f4a073c4bc075">Ucluelet</option></select></label>
+      <button type="button" id="refresh">Refresh</button></div>
+    <div id="tides"></div>
+    <div id="sea"></div>
+    <div id="gauges"></div>
+  </section>
+
+  <section id="v-backup" hidden>
+    <h2>Your catches live only on this device</h2>
+    <p>Nothing is uploaded. If you lose the phone or clear this site's data, your log is gone unless you have a backup file saved somewhere else.</p>
+    <p id="lastbk" class="fact"></p>
+    <button id="mkbk" class="primary" type="button">Create backup</button>
+    <button id="savebk" class="primary" type="button" hidden>Save backup file</button>
+    <h2>Restore from a backup</h2>
+    <p>Adds the file's catches and spots to what is already here. If the same entry is in both, the most recently edited one is kept. River guide files load here too.</p>
+    <label class="btn">Choose file<input id="restore" type="file" accept=".json,application/json"></label>
+    <h2>Privacy</h2>
+    <p>The backup file includes your exact spots, photos and river guide, so treat it as private. When you open the map, OpenStreetMap's servers send the images for the area you are viewing, so they can see which area that is. Your saved catches and spots are not sent.</p>
+    <p id="persist" class="fact"></p>
+  </section>
+</main>
+
+<nav>
+  <button data-v="log" type="button">Catches</button>
+  <button data-v="rivers" type="button">Guide</button>
+  <button data-v="map" type="button">Map</button>
+  <button data-v="cond" type="button">Conditions</button>
+  <button id="add" type="button">Log catch</button>
+</nav>
+
+<dialog id="d-catch">
+  <form id="f" method="dialog" novalidate>
+    <div class="bar"><button type="button" id="f-cancel">Cancel</button><h2 id="f-title">New catch</h2><button id="f-save" class="primary">Save</button></div>
+    <div class="fields">
+      <label class="photo" id="photobox"><span id="phototext">Add a photo</span><img id="preview" alt="Catch photo" hidden><input id="photo" type="file" accept="image/*"></label>
+      <button type="button" id="rmphoto" class="quiet" hidden>Remove photo</button>
+      <label>Species<input id="species" list="specieslist" autocomplete="off" maxlength="100"></label>
+      <datalist id="specieslist"></datalist>
+      <div class="two">
+        <label>Length<span class="unit"><input id="len" inputmode="decimal" autocomplete="off"><select id="lenU" aria-label="Length unit"><option>cm</option><option>in</option></select></span></label>
+        <label>Weight<span class="unit"><input id="wt" inputmode="decimal" autocomplete="off"><select id="wtU" aria-label="Weight unit"><option>kg</option><option>lb</option></select></span></label>
+      </div>
+      <div class="two">
+        <label>Water<select id="water"><option value="">Not set</option><option value="fresh">Freshwater</option><option value="salt">Saltwater</option></select></label>
+        <label>Outcome<select id="kept"><option value="">Not set</option><option value="released">Released</option><option value="kept">Kept</option></select></label>
+      </div>
+      <label>Lure or bait<input id="lure" list="lurelist" autocomplete="off" maxlength="100"></label>
+      <datalist id="lurelist"></datalist>
+      <label>Date and time<input id="when" type="datetime-local"></label>
+      <fieldset>
+        <legend>Location</legend>
+        <p id="posText" role="status">No location</p>
+        <div class="row"><button type="button" id="gps">Use GPS</button><button type="button" id="pick">Pick on map</button><button type="button" id="rmpos" hidden>Clear</button></div>
+        <label>Saved spot<select id="spot"></select></label>
+      </fieldset>
+      <label>Notes<textarea id="notes" rows="4" maxlength="4000"></textarea></label>
+      <button type="button" id="delcatch" class="danger" hidden>Delete this catch</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="d-pick">
+  <div class="bar"><button type="button" id="p-cancel">Cancel</button><h2>Move map to the place</h2><button type="button" id="p-ok" class="primary">Use</button></div>
+  <div class="pickwrap"><div id="pmap"></div><div class="cross" aria-hidden="true"></div><p id="p-pos"></p></div>
+</dialog>
+
+<dialog id="d-spot" class="small">
+  <form id="s" method="dialog" novalidate>
+    <h2 id="s-title">New spot</h2>
+    <label>Name<input id="s-name" autocomplete="off" maxlength="100"></label>
+    <label>Water<select id="s-water"><option value="">Not set</option><option value="fresh">Freshwater</option><option value="salt">Saltwater</option></select></label>
+    <label>Notes<textarea id="s-notes" rows="3" maxlength="4000"></textarea></label>
+    <label>Coordinates<input id="s-pos" autocomplete="off" autocapitalize="characters"></label>
+    <label class="check"><input type="checkbox" id="s-unsure">Not confirmed yet</label>
+    <div class="row"><button type="button" id="s-move">Move on map</button><button type="button" id="s-del" class="danger" hidden>Delete</button></div>
+    <div class="row end"><button type="button" id="s-cancel">Cancel</button><button class="primary">Save spot</button></div>
+  </form>
+</dialog>
+
+<dialog id="d-coords" class="small">
+  <form id="k" method="dialog" novalidate>
+    <h2>Add coordinates</h2>
+    <label>One spot per line, with or without a name<textarea id="k-text" rows="5" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="My spot 49.00000, -126.00000&#10;Other spot N49 00.000 W126 00.000"></textarea></label>
+    <ul id="k-preview" aria-live="polite"></ul>
+    <label>Water<select id="k-water"><option value="salt">Saltwater</option><option value="fresh">Freshwater</option><option value="">Not set</option></select></label>
+    <label class="check"><input type="checkbox" id="k-unsure" checked>Mark as not confirmed</label>
+    <div class="row end"><button type="button" id="k-cancel">Cancel</button><button class="primary" id="k-save" disabled>Save</button></div>
+  </form>
+</dialog>
+
+<div id="toast" role="status" popover="manual"><span></span><button type="button" hidden>Undo</button></div>
+<script src="vendor/leaflet.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
